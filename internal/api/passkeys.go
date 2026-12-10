@@ -69,7 +69,8 @@ func (s *server) handleRegisterFinish(w http.ResponseWriter, r *http.Request) {
 
 // afterProbeVerified, when set, runs between a probe's verification and
 // its slot write. Test seam only: it lets a test delete the passkey inside
-// that window. Always nil in production.
+// that window. Always nil in production. Tests that set it must not run
+// in parallel.
 var afterProbeVerified func()
 
 type credentialRequest struct {
