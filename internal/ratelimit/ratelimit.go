@@ -6,6 +6,9 @@
 //
 // Allow reserves an in-flight attempt, so parallel requests cannot all pass
 // the check before any failure is recorded; Fail or Succeed settles it.
+// An unsettled reservation is held until the process restarts (Sweep does
+// not reclaim it); settle on every path, including errors and panics, e.g.
+// with a deferred settle.
 package ratelimit
 
 import (
@@ -58,6 +61,9 @@ func NewWithClock(maxFailures int, window time.Duration, perClientMax int, now f
 // Allow reserves a login attempt for username through client. When it
 // returns false, retryAfter says how long until an attempt can succeed.
 // When it returns true, the caller must call Fail or Succeed exactly once.
+// An unsettled reservation is held until the process restarts (Sweep does
+// not reclaim it); settle on every path, including errors and panics, e.g.
+// with a deferred settle.
 func (l *Limiter) Allow(username, client string) (retryAfter time.Duration, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -68,11 +74,12 @@ func (l *Limiter) Allow(username, client string) (retryAfter time.Duration, ok b
 	userFailures := l.pruneUser(k, cutoff)
 	clientFailures := l.pruneClient(client, cutoff)
 
-	if retry, blocked := l.blocked(userFailures, l.pendingUser[k], l.maxFailures, now); blocked {
-		return retry, false
-	}
-	if retry, blocked := l.blocked(clientFailures, l.pendingClients[client], l.perClientMax, now); blocked {
-		return retry, false
+	// Evaluate both limits: a pair blocked only by in-flight attempts may
+	// also sit under a client cap that holds far longer.
+	userRetry, userBlocked := l.blocked(userFailures, l.pendingUser[k], l.maxFailures, now)
+	clientRetry, clientBlocked := l.blocked(clientFailures, l.pendingClients[client], l.perClientMax, now)
+	if userBlocked || clientBlocked {
+		return max(userRetry, clientRetry), false
 	}
 	l.pendingUser[k]++
 	l.pendingClients[client]++
@@ -136,11 +143,12 @@ func (l *Limiter) RunSweeper(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// trackedKeys is the number of (username, client) failure lists, for tests.
-func (l *Limiter) trackedKeys() int {
+// trackedKeys is the number of (username, client) and per-client failure
+// lists, for tests.
+func (l *Limiter) trackedKeys() (users, clients int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.byUser)
+	return len(l.byUser), len(l.byClient)
 }
 
 // blocked reports whether failures plus in-flight attempts reach limit,

@@ -169,9 +169,52 @@ func TestFail_SettlesAtomically(t *testing.T) {
 func TestSweep_DropsExpiredEntries(t *testing.T) {
 	l, clock := newLimiter(5, 100)
 	failN(t, l, 1, "alice", "miranda", true)
-	require.Equal(t, 1, l.trackedKeys())
+	users, clients := l.trackedKeys()
+	require.Equal(t, 1, users)
+	require.Equal(t, 1, clients)
 
 	clock.now = clock.now.Add(16 * time.Minute)
 	l.Sweep()
-	require.Equal(t, 0, l.trackedKeys())
+	users, clients = l.trackedKeys()
+	require.Equal(t, 0, users)
+	require.Equal(t, 0, clients, "the per-client list is pruned too")
+}
+
+func TestSweep_KeepsPendingReservations(t *testing.T) {
+	l, clock := newLimiter(1, 100)
+	_, ok := l.Allow("alice", "miranda")
+	require.True(t, ok)
+
+	clock.now = clock.now.Add(16 * time.Minute)
+	l.Sweep()
+	_, ok = l.Allow("alice", "miranda")
+	require.False(t, ok, "Sweep must not drop an in-flight reservation")
+
+	l.Succeed("alice", "miranda")
+	_, ok = l.Allow("alice", "miranda")
+	require.True(t, ok)
+}
+
+func TestAllow_ClientCapRetryAfter(t *testing.T) {
+	l, clock := newLimiter(10, 2)
+	failN(t, l, 1, "u1", "miranda", false)
+	clock.now = clock.now.Add(5 * time.Minute)
+	failN(t, l, 1, "u2", "miranda", false)
+
+	retryAfter, ok := l.Allow("u3", "miranda")
+	require.False(t, ok)
+	require.Equal(t, 10*time.Minute, retryAfter, "the client's oldest failure leaves the window in 10 minutes")
+}
+
+func TestAllow_ReportsLongerRetryWhenPairAndClientBothBlocked(t *testing.T) {
+	l, _ := newLimiter(1, 2)
+	failN(t, l, 1, "ghost", "miranda", false) // one recorded client failure
+	_, ok := l.Allow("alice", "miranda")      // alice in flight: fills both budgets
+	require.True(t, ok)
+
+	retryAfter, ok := l.Allow("alice", "miranda")
+	require.False(t, ok)
+	require.Equal(t, 15*time.Minute, retryAfter,
+		"the pair is blocked only in flight, but the client cap holds for the whole window")
+	l.Succeed("alice", "miranda")
 }
