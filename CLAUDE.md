@@ -13,7 +13,9 @@ Inherited from `../miranda-service-skeleton/CLAUDE.md` (binding):
 - no Docker, no CGO;
 - `Default()`/`Load()`/`validate()` config;
 - secrets only via `*_env` names;
-- `.env` is dev-only;
+- `.env` is read from the working directory; it holds the client tokens
+  locally and on the host (`~/miranda-auth/.env`, mode 600), and real
+  environment variables win over it;
 - `fmt.Errorf("<pkg>: <what>: %w")` error wrapping;
 - plain `net/http`;
 - manual wiring in `main.go`;

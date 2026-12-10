@@ -21,9 +21,12 @@ make hashpw  # ./hashpw '<password>' prints a bcrypt hash
    `users` and (to enable passkeys) `webauthn`. Replace the placeholder
    `password_hash` with `./hashpw` output: startup rejects anything that is
    not a bcrypt hash, and any unknown (e.g. misspelled) config key.
-2. `cp .env.example .env` and set one random token per client
-   (`openssl rand -hex 32`). `.env` is for development; real environment
-   variables always win over it.
+2. `cp .env.example .env`, `chmod 600 .env`, and set one random token per
+   client (`openssl rand -hex 32`). The service reads `.env` from its
+   working directory: the repo root locally, `~/miranda-auth` on the host
+   (the systemd unit's `WorkingDirectory`; see First deploy). On the host
+   it is where the client tokens live. Real environment variables always
+   win over it.
 3. Give each client backend its token and `data/tls/cert.pem` (created on
    first start) to pin.
 
@@ -103,7 +106,13 @@ service itself refuses to start without them too.
 ## First deploy / cutover
 
 Moving Miranda's databases here is a one-time manual step (extraction plan
-§5, Phase 4). Do it in this order:
+§5, Phase 4). This section covers Phase 4 steps 0–4; steps 5–6 (Miranda in
+remote mode, the smoke test) belong to Plan C. Placeholders: `<MIRANDA_HOST>`
+is Miranda's host name (its WebAuthn `rp_id`), `<user>@<MIRANDA_HOST>` the
+SSH login. The commands assume Miranda's databases are in `~/miranda/data/`;
+use the paths from Miranda's `storage` config if they differ. This service
+lives in `~/miranda-auth` (the deploy script's `remote_dir`). Do it in this
+order:
 
 1. **Rehearse on a copy first.** Copy both databases to a scratch directory,
    start a local miranda-auth on them with the production `users` and
@@ -111,18 +120,158 @@ Moving Miranda's databases here is a one-time manual step (extraction plan
    that a password login unlocks the key. Compare the schemas
    (`sqlite3 <db> .schema`) with what this repo's stores create on an empty
    file; they must match.
-2. **Stop Miranda** (`systemctl --user stop miranda`), so nothing writes to
+
+2. **Write the host config** `~/miranda-auth/config/config.yaml`, starting
+   from `config/config.yaml.dist`:
+   - `storage.require_existing: true`.
+   - `users`: every user in Miranda's `config/users.yaml`. Copy **only**
+     `username`, `password_hash` and `full_name`. Miranda's other per-user
+     keys (`avatar`, `ha_user_id`, `telegram_name`, `language`, ...) are
+     unknown here, and the strict config loader refuses to start on any
+     unknown key. Every user that owns keyring or passkey rows must be
+     listed, or startup refuses.
+   - `webauthn`, spelled out:
+
+     ```yaml
+     webauthn:
+       enabled: true
+       rp_id: "<MIRANDA_HOST>"            # exactly the rp_id in Miranda's config/webauthn.yaml
+       rp_display_name: "Miranda"
+       rp_origins:
+         - "https://<MIRANDA_HOST>"       # every origin in Miranda's rp_origins
+         - "https://baby.<MIRANDA_HOST>"  # the baby terminal (extraction plan §6)
+     ```
+
+     A different `rp_id` orphans every passkey and its keyring slot. With
+     `enabled: false` passkey login is off; startup logs a WARN when the
+     webauthn database holds passkeys while webauthn is disabled.
+   - `clients`: `miranda` (`key_release: true`,
+     `allowed_origins: ["https://<MIRANDA_HOST>"]`) and `baby-terminal`
+     (`allowed_origins: ["https://baby.<MIRANDA_HOST>"]`). Every allowed
+     origin must also be in `webauthn.rp_origins`.
+
+3. **Create the host `.env`** with every client's token. The service reads
+   `.env` from its working directory, and the systemd unit sets that to
+   `~/miranda-auth`, so the file is `~/miranda-auth/.env`. The unit sets no
+   environment of its own: this file is where the tokens come from.
+
+   ```bash
+   ssh <user>@<MIRANDA_HOST>
+   mkdir -p ~/miranda-auth && cd ~/miranda-auth
+   (umask 077 && cat > .env <<EOF
+   MIRANDA_AUTH_CLIENT_TOKEN_MIRANDA=$(openssl rand -hex 32)
+   MIRANDA_AUTH_CLIENT_TOKEN_BABY_TERMINAL=$(openssl rand -hex 32)
+   EOF
+   )
+   chmod 600 .env
+   ```
+
+   Every client in `clients` needs a non-empty token of its own, or the
+   service refuses to start. That includes `baby-terminal` before the
+   terminal exists: generate its token now and hand it to the terminal
+   later, or leave the `baby-terminal` entry out of `clients` until then.
+   Miranda gets its token in Plan C.
+
+4. **Stop Miranda** (`systemctl --user stop miranda`), so nothing writes to
    the databases while they are copied.
-3. **Copy the databases with their journals.** They use SQLite's rollback
+
+5. **Keep a timestamped pre-cutover safety copy** of Miranda's databases,
+   journals included, and keep it after the cutover:
+
+   ```bash
+   ts="$(date +%Y%m%d-%H%M%S)"
+   mkdir -m 700 ~/miranda-precutover-"$ts"
+   cp -p ~/miranda/data/keyring.db* ~/miranda/data/webauthn.db* ~/miranda-precutover-"$ts"/
+   ```
+
+6. **Copy the databases with their journals.** They use SQLite's rollback
    journal, not WAL: copy `keyring.db` and `webauthn.db` and, if present,
    `keyring.db-journal` and `webauthn.db-journal` (a leftover journal holds
    an unfinished transaction that SQLite rolls back on the next open; the
    database without it can be corrupt). Copy into `~/miranda-auth/data/`
-   with mode `600`.
-4. **Check integrity:** `sqlite3 data/keyring.db 'PRAGMA integrity_check'`
+   with mode `600`:
+
+   ```bash
+   mkdir -p -m 700 ~/miranda-auth/data
+   for f in keyring.db webauthn.db keyring.db-journal webauthn.db-journal; do
+     if [ -f ~/miranda/data/"$f" ]; then install -m 600 ~/miranda/data/"$f" ~/miranda-auth/data/; fi
+   done
+   ```
+
+7. **Check integrity:** `sqlite3 ~/miranda-auth/data/keyring.db 'PRAGMA integrity_check'`
    and the same for `webauthn.db`; both must print `ok`.
-5. **Configure** `config/config.yaml` with `storage.require_existing: true`,
-   the same `webauthn.rp_id` as Miranda, and every user that owns keyring or
-   passkey rows (startup refuses otherwise).
-6. **Deploy** with `./scripts/deploy.sh`, then log in once through Miranda so
-   the key is unlocked.
+
+8. **Deploy** from your machine with
+   `MIRANDA_DEPLOY_HOST=<user>@<MIRANDA_HOST> ./scripts/deploy.sh`. Startup
+   must pass the consistency check: `journalctl --user -u miranda-auth`
+   shows `miranda-auth ready`, and any WARN line deserves a look.
+
+9. **Verify that a password login unlocks the key**, directly against the
+   API on the host, with the `miranda` client token:
+
+   ```bash
+   cd ~/miranda-auth
+   tok="$(grep '^MIRANDA_AUTH_CLIENT_TOKEN_MIRANDA=' .env | cut -d= -f2-)"
+   read -rs -p 'password: ' pw; echo
+   curl -sk -H "Authorization: Bearer $tok" --data-binary @- \
+     https://127.0.0.1:8795/v1/login/password <<EOF
+   {"username":"<USERNAME>","password":"$pw"}
+   EOF
+   ```
+
+   (The heredoc keeps the password off the command line. A password with
+   `"` or `\` needs JSON escaping.) The response must contain
+   `"key_bearing":true`. If it says `false`, the password slot did not
+   unwrap: stop here and find out why before Plan C.
+
+   Then log that session out again, using the `session_token` from the
+   response:
+
+   ```bash
+   curl -sk -H "Authorization: Bearer $tok" --data-binary @- \
+     https://127.0.0.1:8795/v1/logout <<EOF
+   {"session_token":"<SESSION_TOKEN>"}
+   EOF
+   unset tok pw
+   ```
+
+   It prints `{}` and locks the key again. That is expected: after Plan C,
+   the first real login through Miranda unlocks it.
+
+> **Do not restart Miranda in local auth mode after the copy.** From now on
+> `~/miranda-auth/data/` is the only live copy of the keys and passkeys.
+> Miranda in local mode would open its own old copy, and anything it writes
+> there (a passkey, a key slot) is lost at the next copy in either
+> direction. Miranda stays stopped until Plan C's remote mode is in place:
+> extraction plan Phase 4 steps 5–6 (`auth.mode: remote`, `password_hash`
+> removed from Miranda's `users.yaml`, start Miranda, the smoke test).
+
+### Rollback
+
+Rollback copies miranda-auth's **current** databases back to Miranda, not
+the pre-cutover copy, so passkeys registered after the cutover survive. The
+pre-cutover copy is only the last resort if the current files are damaged.
+
+1. **Stop both services**, so neither has the files open during the copy:
+   `systemctl --user stop miranda miranda-auth`.
+2. **Copy the current databases back, with their journals.** Remove
+   Miranda's own journals first: a journal next to a database it does not
+   belong to would be rolled into it on the next open.
+
+   ```bash
+   ts="$(date +%Y%m%d-%H%M%S)"
+   mkdir -m 700 ~/miranda-before-rollback-"$ts"
+   cp -p ~/miranda/data/keyring.db* ~/miranda/data/webauthn.db* ~/miranda-before-rollback-"$ts"/
+   rm -f ~/miranda/data/keyring.db-journal ~/miranda/data/webauthn.db-journal
+   for f in keyring.db webauthn.db keyring.db-journal webauthn.db-journal; do
+     if [ -f ~/miranda-auth/data/"$f" ]; then install -m 600 ~/miranda-auth/data/"$f" ~/miranda/data/; fi
+   done
+   sqlite3 ~/miranda/data/keyring.db 'PRAGMA integrity_check'   # must print ok
+   sqlite3 ~/miranda/data/webauthn.db 'PRAGMA integrity_check'  # must print ok
+   ```
+
+3. In Miranda's config restore `password_hash` in `users.yaml` and set
+   `auth.mode: local`.
+4. Start Miranda only (`systemctl --user start miranda`) and keep
+   miranda-auth stopped (`systemctl --user disable miranda-auth`), so the
+   two copies cannot diverge again.

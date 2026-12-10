@@ -65,8 +65,10 @@ func checkStorageFiles(storage config.StorageConfig) error {
 // Fatal: keyring slots or passkey credentials owned by a user missing from
 // config (a stranded key or passkey). Warnings: user handles with no
 // credentials for unknown users (an unfinished registration or a removed
-// user's leftovers, no key material), and passkeys stored under a
-// different rp_id.
+// user's leftovers, no key material), passkeys stored while
+// webauthn.enabled is false (a forgotten setting after the cutover:
+// passkey login silently off), and passkeys stored under a different
+// rp_id.
 func checkStores(ctx context.Context, registry *users.Registry, kr *keyring.Store, wa *webauthn.Store, wcfg config.WebAuthnConfig, logger *slog.Logger) error {
 	keyringUsers, err := kr.Usernames(ctx)
 	if err != nil {
@@ -87,6 +89,11 @@ func checkStores(ctx context.Context, registry *users.Registry, kr *keyring.Stor
 	if unknown := consistency.UnknownUsernames(registry.Has, handleUsers); len(unknown) > 0 {
 		logger.Warn("webauthn: user handles without credentials belong to users missing from config; harmless, no key material",
 			"usernames", strings.Join(unknown, ", "))
+	}
+
+	if !wcfg.Enabled && len(credentialUsers) > 0 {
+		logger.Warn("webauthn: passkeys are stored but webauthn.enabled is false; passkey login and passkey management are off",
+			"users_with_passkeys", strings.Join(credentialUsers, ", "))
 	}
 
 	if wcfg.Enabled {

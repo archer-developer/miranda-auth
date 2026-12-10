@@ -78,8 +78,11 @@ type ClientConfig struct {
 }
 
 // UserConfig is one household member who may log in. PasswordHash is a
-// bcrypt hash produced by cmd/hashpw. full_name keeps Miranda's users.yaml
-// key name so entries can be copied across unchanged.
+// bcrypt hash produced by cmd/hashpw. The three keys match Miranda's
+// users.yaml, so username, password_hash and full_name copy across as they
+// are. Miranda's other per-user keys (avatar, ha_user_id, telegram_name,
+// language, ...) are unknown here and the strict decoder rejects them:
+// copy only these three.
 type UserConfig struct {
 	Username     string `yaml:"username"`
 	PasswordHash string `yaml:"password_hash"`

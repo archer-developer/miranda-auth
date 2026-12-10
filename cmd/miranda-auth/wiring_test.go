@@ -120,6 +120,37 @@ func TestCheckStores_ForeignRPIDCredentialIsAWarning(t *testing.T) {
 	require.Contains(t, buf.String(), "count=1")
 }
 
+func TestCheckStores_WarnsWhenWebAuthnDisabledButPasskeysStored(t *testing.T) {
+	ctx := t.Context()
+	kr, wa := openStores(t)
+	_, err := wa.EnsureUserHandle(ctx, "example.test", "alice")
+	require.NoError(t, err)
+	require.NoError(t, wa.SaveCredential(ctx, "example.test", "alice", "phone", ghostCredential()))
+	reg, err := users.NewRegistry([]config.UserConfig{{Username: "alice", PasswordHash: "x"}})
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+	require.NoError(t, checkStores(ctx, reg, kr, wa, config.WebAuthnConfig{}, slog.New(slog.NewTextHandler(&buf, nil))))
+	require.Contains(t, buf.String(), "level=WARN")
+	require.Contains(t, buf.String(), "webauthn.enabled is false")
+
+	buf.Reset()
+	require.NoError(t, checkStores(ctx, reg, kr, wa,
+		config.WebAuthnConfig{Enabled: true, RPID: "example.test"}, slog.New(slog.NewTextHandler(&buf, nil))))
+	require.NotContains(t, buf.String(), "webauthn.enabled is false", "no warning once webauthn is on")
+}
+
+func TestCheckStores_NoDisabledWarningWithoutPasskeys(t *testing.T) {
+	ctx := t.Context()
+	kr, wa := openStores(t)
+	reg, err := users.NewRegistry([]config.UserConfig{{Username: "alice", PasswordHash: "x"}})
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+	require.NoError(t, checkStores(ctx, reg, kr, wa, config.WebAuthnConfig{}, slog.New(slog.NewTextHandler(&buf, nil))))
+	require.NotContains(t, buf.String(), "level=WARN")
+}
+
 func TestCheckStorageFiles(t *testing.T) {
 	dir := t.TempDir()
 	storage := config.StorageConfig{
