@@ -117,8 +117,6 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 // passwordLogin logs username in through the client owning token and
 // returns the session token.
-//
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 func (e *testEnv) passwordLogin(t *testing.T, token, username string) string {
 	t.Helper()
 	rec := e.call(t, token, http.MethodPost, "/v1/login/password",

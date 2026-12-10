@@ -69,6 +69,8 @@ func New(d Deps) http.Handler {
 	v1.HandleFunc("GET /v1/info", s.handleInfo)
 	v1.HandleFunc("GET /v1/users", s.handleUsers)
 	// Routes added by later tasks go here, below this line.
+	v1.HandleFunc("POST /v1/login/password", s.handlePasswordLogin)
+	v1.Handle("GET /v1/keys/{username}", s.requireKeyRelease(s.handleKey))
 
 	// Unknown /v1/ routes get the JSON error shape, not ServeMux's text 404.
 	v1.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
@@ -120,8 +122,6 @@ func (s *server) authenticateClient(next http.Handler) http.Handler {
 }
 
 // requireKeyRelease limits an endpoint to clients with key_release.
-//
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 func (s *server) requireKeyRelease(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !clientFrom(r).KeyRelease {
@@ -145,8 +145,6 @@ type logFields struct {
 // (a successful login, a live session, a configured user) can reach the
 // log, never the raw username field of a request: people type passwords
 // into username boxes, and a failed login must not write that into the log.
-//
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 func noteUser(r *http.Request, u users.User) {
 	if f, ok := r.Context().Value(logFieldsKey{}).(*logFields); ok {
 		f.username = u.Username
@@ -253,8 +251,6 @@ func (s *server) handleUsers(w http.ResponseWriter, _ *http.Request) {
 // sessionResponse is returned by every successful login. KeyBearing says
 // whether this session holds the user's key unlocked (always false for a
 // verify-only client).
-//
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 type sessionResponse struct {
 	SessionToken string    `json:"session_token"`
 	ExpiresAt    time.Time `json:"expires_at"`
