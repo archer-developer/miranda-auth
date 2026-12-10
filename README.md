@@ -18,7 +18,9 @@ make hashpw  # ./hashpw '<password>' prints a bcrypt hash
 ## Configure
 
 1. `cp config/config.yaml.dist config/config.yaml`, then fill in `clients`,
-   `users` and (to enable passkeys) `webauthn`.
+   `users` and (to enable passkeys) `webauthn`. Replace the placeholder
+   `password_hash` with `./hashpw` output: startup rejects anything that is
+   not a bcrypt hash, and any unknown (e.g. misspelled) config key.
 2. `cp .env.example .env` and set one random token per client
    (`openssl rand -hex 32`). `.env` is for development; real environment
    variables always win over it.

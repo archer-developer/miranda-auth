@@ -3,9 +3,10 @@
 # Documents every field with its built-in default (internal/config.Default())
 # and is checked into git; the service never loads it itself (only
 # config/*.yaml). For a real deployment copy it to config/config.yaml (every
-# config/*.yaml is gitignored) and edit what differs. The template is kept
-# loadable and valid (the clients and users below are placeholders to
-# replace). Secrets never go in a config file, only the *name* of the
+# config/*.yaml is gitignored) and edit what differs. Every key is known to
+# the loader (unknown keys are rejected), but the template is deliberately
+# NOT valid as-is: the placeholder password_hash below fails validation, so a
+# copy left unchanged refuses to start. Secrets never go in a config file, only the *name* of the
 # environment variable that holds them (fields ending in _env). Use
 # placeholder hosts here; real host names belong in the gitignored file.
 
@@ -59,7 +60,8 @@ clients:
 # Who may log in (at least one). password_hash: `make hashpw && ./hashpw '<password>'`.
 # Every username already present in data/keyring.db or data/webauthn.db must
 # be listed, or startup refuses (a missing user strands their wrapped key).
-# Replace the placeholder hash below before running for real.
+# The placeholder hash below MUST be replaced: it is not a bcrypt hash, and
+# startup rejects any password_hash that is not one ($2a$/$2b$/$2y$, 60 chars).
 users:
   - username: alice
     password_hash: "$2a$10$REPLACE_WITH_OUTPUT_OF_HASHPW"

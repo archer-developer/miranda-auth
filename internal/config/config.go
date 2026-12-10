@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -264,10 +265,26 @@ func (c Config) validateUsers() error {
 		if u.PasswordHash == "" {
 			return fmt.Errorf("config: user %q has an empty password_hash", u.Username)
 		}
+		if !isBcryptHash(u.PasswordHash) {
+			return fmt.Errorf("config: user %q password_hash is not a bcrypt hash — generate one with `make hashpw && ./hashpw '<password>'`", u.Username)
+		}
 		if seen[u.Username] {
 			return fmt.Errorf("config: duplicate username %q", u.Username)
 		}
 		seen[u.Username] = true
 	}
 	return nil
+}
+
+// bcryptHashLen is the length of every hash bcrypt produces.
+const bcryptHashLen = 60
+
+// isBcryptHash is a shape check, not a parse: a $2a$/$2b$/$2y$ prefix and
+// bcrypt's fixed length. It catches the template placeholder and other
+// strings that could never match a password.
+func isBcryptHash(h string) bool {
+	if len(h) != bcryptHashLen {
+		return false
+	}
+	return strings.HasPrefix(h, "$2a$") || strings.HasPrefix(h, "$2b$") || strings.HasPrefix(h, "$2y$")
 }

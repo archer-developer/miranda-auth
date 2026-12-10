@@ -3,11 +3,28 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 )
+
+// testHash is a real bcrypt hash (MinCost keeps the tests fast), since
+// validate() rejects anything that is not one.
+var testHash = func() string {
+	h, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
+	if err != nil {
+		panic(err)
+	}
+	return string(h)
+}()
+
+// withHash fills the $HASH placeholder in a YAML fixture.
+func withHash(yaml string) []byte {
+	return []byte(strings.ReplaceAll(yaml, "$HASH", testHash))
+}
 
 // validConfig returns a config that passes validate(); each case in
 // TestValidate_Rejects breaks exactly one rule. Built fresh on every call so
@@ -24,7 +41,7 @@ func validConfig() Config {
 		{ID: "miranda", TokenEnv: "TOKEN_MIRANDA", AllowedOrigins: []string{"https://example.test"}, KeyRelease: true},
 		{ID: "baby-terminal", TokenEnv: "TOKEN_BABY", AllowedOrigins: []string{"https://baby.example.test"}},
 	}
-	c.Users = []UserConfig{{Username: "alice", PasswordHash: "$2a$10$x"}}
+	c.Users = []UserConfig{{Username: "alice", PasswordHash: testHash}}
 	return c
 }
 
@@ -61,6 +78,9 @@ func TestValidate_Rejects(t *testing.T) {
 		{"no users", func(c *Config) { c.Users = nil }, "at least one user"},
 		{"empty username", func(c *Config) { c.Users[0].Username = "" }, "empty username"},
 		{"empty password hash", func(c *Config) { c.Users[0].PasswordHash = "" }, "password_hash"},
+		{"non-bcrypt password hash", func(c *Config) { c.Users[0].PasswordHash = "x" }, "not a bcrypt hash"},
+		{"template placeholder hash", func(c *Config) { c.Users[0].PasswordHash = "$2a$10$REPLACE_WITH_OUTPUT_OF_HASHPW" }, "not a bcrypt hash"},
+		{"bcrypt-length hash with wrong prefix", func(c *Config) { c.Users[0].PasswordHash = "$2x$" + testHash[4:] }, "not a bcrypt hash"},
 		{"duplicate username", func(c *Config) { c.Users = append(c.Users, c.Users[0]) }, "duplicate username"},
 		{"empty keyring path", func(c *Config) { c.Storage.KeyringSQLitePath = "" }, "storage"},
 		{"bad log level", func(c *Config) { c.Logging.Level = "loud" }, "logging.level"},
@@ -83,7 +103,7 @@ func TestValidate_AllowedOriginsIgnoredWhenWebAuthnDisabled(t *testing.T) {
 func TestLoad_MergesFilesOverDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(`
+	require.NoError(t, os.WriteFile(path, withHash(`
 session_ttl: "48h"
 clients:
   - id: miranda
@@ -91,7 +111,7 @@ clients:
     key_release: true
 users:
   - username: alice
-    password_hash: "$2a$10$x"
+    password_hash: "$HASH"
 `), 0o600))
 
 	cfg, err := Load(filepath.Join(dir, "missing.yaml"), path)
@@ -107,7 +127,7 @@ users:
 func TestLoad_ReadsRequireExisting(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(`
+	require.NoError(t, os.WriteFile(path, withHash(`
 storage:
   require_existing: true
 clients:
@@ -115,7 +135,7 @@ clients:
     token_env: TOKEN_MIRANDA
 users:
   - username: alice
-    password_hash: "$2a$10$x"
+    password_hash: "$HASH"
 `), 0o600))
 
 	cfg, err := Load(path)
@@ -132,7 +152,7 @@ func TestLoad_FailsWithoutClients(t *testing.T) {
 func TestLoad_RejectsUnknownKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(`
+	require.NoError(t, os.WriteFile(path, withHash(`
 storage:
   require_exisitng: true
 clients:
@@ -140,7 +160,7 @@ clients:
     token_env: TOKEN_MIRANDA
 users:
   - username: alice
-    password_hash: "$2a$10$x"
+    password_hash: "$HASH"
 `), 0o600))
 
 	_, err := Load(path)
