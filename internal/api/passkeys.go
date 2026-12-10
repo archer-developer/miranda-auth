@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/archer-developer/miranda-auth/internal/secret"
 	"github.com/archer-developer/miranda-auth/internal/webauthn"
@@ -65,6 +66,11 @@ func (s *server) handleRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, info)
 }
+
+// afterProbeVerified, when set, runs between a probe's verification and
+// its slot write. Test seam only: it lets a test delete the passkey inside
+// that window. Always nil in production.
+var afterProbeVerified func()
 
 type credentialRequest struct {
 	SessionToken secret.String `json:"session_token"`
@@ -137,12 +143,42 @@ func (s *server) handleProbeFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "NO_PRF", "the authenticator did not return a PRF result")
 		return
 	}
-	if err := s.Keyring.AddPasskeySlot(r.Context(), u.Username, credentialID, prfOutput); err != nil {
+	if afterProbeVerified != nil {
+		afterProbeVerified()
+	}
+	// Under the user's lock, like delete: a passkey deleted after the
+	// assertion verified gets no slot. An orphaned slot would still count
+	// toward LAST_KEY_SLOT and could let the last usable slot be deleted.
+	// The lock isn't reentrant: fn must not create, destroy or reap this
+	// user's sessions.
+	err = s.Sessions.WithUserLock(u.Username, func() error {
+		return s.addSlotIfStillRegistered(r.Context(), u.Username, credentialID, prfOutput)
+	})
+	if err != nil {
 		s.Logger.Warn("keyring: add passkey slot failed", "username", u.Username, "error", err)
 		writeError(w, http.StatusConflict, "SLOT_FAILED", "could not attach this passkey to the keyring")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// errCredentialGone: the probed passkey was deleted before its slot was
+// written.
+var errCredentialGone = errors.New("api: passkey deleted during its probe")
+
+// addSlotIfStillRegistered wraps the key under prfOutput only if
+// credentialID is still one of username's passkeys. Callers hold the
+// user's lock.
+func (s *server) addSlotIfStillRegistered(ctx context.Context, username string, credentialID, prfOutput []byte) error {
+	list, err := s.WebAuthn.ListCredentials(ctx, username)
+	if err != nil {
+		return err
+	}
+	want := base64.RawURLEncoding.EncodeToString(credentialID)
+	if !slices.ContainsFunc(list, func(c webauthn.CredentialInfo) bool { return c.ID == want }) {
+		return errCredentialGone
+	}
+	return s.Keyring.AddPasskeySlot(ctx, username, credentialID, prfOutput)
 }
 
 // handleCredentialsList lists the session user's passkeys, and only theirs.

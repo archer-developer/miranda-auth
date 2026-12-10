@@ -283,3 +283,32 @@ func TestProbeFinish_FailuresAre4xx(t *testing.T) {
 		map[string]any{"session_token": p.session, "credential": map[string]string{}})
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }
+
+// A passkey deleted while its probe is in flight (after the assertion
+// verified, before the slot is written) must not get a slot: an orphaned
+// slot would still count toward LAST_KEY_SLOT.
+func TestProbeFinish_SkipsCredentialDeletedMidProbe(t *testing.T) {
+	ctx := t.Context()
+	e := newTestEnv(t)
+	p := e.beginProbe(t)
+	id, err := base64.RawURLEncoding.DecodeString(p.credentialID)
+	require.NoError(t, err)
+
+	afterProbeVerified = func() {
+		rec := e.call(t, mirandaToken, http.MethodPost, "/v1/webauthn/credentials/delete",
+			map[string]string{"session_token": p.session, "credential_id": p.credentialID})
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	}
+	t.Cleanup(func() { afterProbeVerified = nil })
+
+	rec := e.finishProbe(t, p, mirandaOrigin, testPRFOutput)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Equal(t, "SLOT_FAILED", errorCode(t, rec))
+
+	has, err := e.keyring.HasPasskeySlot(ctx, "alice", id)
+	require.NoError(t, err)
+	require.False(t, has, "no slot for a deleted passkey")
+	n, err := e.keyring.CountSlots(ctx, "alice")
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "only the password slot")
+}
