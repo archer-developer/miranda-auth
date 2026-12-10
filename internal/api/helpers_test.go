@@ -127,8 +127,6 @@ func (e *testEnv) passwordLogin(t *testing.T, token, username string) string {
 
 // registerPasskey registers a virtual passkey for alice through the API as
 // the miranda client. session must be a live miranda session for alice.
-//
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 func (e *testEnv) registerPasskey(t *testing.T, session string) (*virtualwebauthn.Authenticator, *virtualwebauthn.Credential) {
 	t.Helper()
 	return e.registerPasskeyFor(t, "alice", session)
@@ -136,8 +134,6 @@ func (e *testEnv) registerPasskey(t *testing.T, session string) (*virtualwebauth
 
 // registerPasskeyFor is registerPasskey for any user; session must be a
 // live miranda session for username.
-//
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 func (e *testEnv) registerPasskeyFor(t *testing.T, username, session string) (*virtualwebauthn.Authenticator, *virtualwebauthn.Credential) {
 	t.Helper()
 	rec := e.call(t, mirandaToken, http.MethodPost, "/v1/webauthn/register/begin",
@@ -171,8 +167,6 @@ func (e *testEnv) registerPasskeyFor(t *testing.T, username, session string) (*v
 
 // passkeyLogin runs a discoverable login through the client owning token,
 // with the browser reporting origin.
-//
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 func (e *testEnv) passkeyLogin(t *testing.T, token, origin string, authenticator *virtualwebauthn.Authenticator, credential *virtualwebauthn.Credential) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := e.call(t, token, http.MethodPost, "/v1/webauthn/login/begin", nil)
