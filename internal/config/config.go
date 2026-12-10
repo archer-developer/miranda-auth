@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"time"
 
@@ -208,6 +209,11 @@ func (c Config) validate() error {
 	return nil
 }
 
+// clientIDPattern restricts client ids to lowercase letters, digits and
+// hyphens. Ids are joined with ':' into ceremony keys
+// (internal/webauthn ownedKey), so a ':' in an id could collide.
+var clientIDPattern = regexp.MustCompile(`^[a-z0-9-]+$`)
+
 func (c Config) validateClients() error {
 	if len(c.Clients) == 0 {
 		return fmt.Errorf("config: at least one client must be configured")
@@ -217,6 +223,9 @@ func (c Config) validateClients() error {
 	for _, cl := range c.Clients {
 		if cl.ID == "" {
 			return fmt.Errorf("config: a client has an empty id")
+		}
+		if !clientIDPattern.MatchString(cl.ID) {
+			return fmt.Errorf("config: client id %q must match %s (lowercase letters, digits, hyphens)", cl.ID, clientIDPattern)
 		}
 		if cl.TokenEnv == "" {
 			return fmt.Errorf("config: client %q has an empty token_env", cl.ID)
