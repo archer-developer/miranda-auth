@@ -1,0 +1,16 @@
+.env
+.idea
+dist/
+data/*
+!data/.gitkeep
+logs/*
+!logs/.gitkeep
+bin/
+/miranda-auth
+/hashpw
+
+# Real config files are environment-specific and may carry deployment
+# details; only the documented, generic config.yaml.dist template is
+# checked in. This pattern matches "*.yaml" exactly, so it does not
+# ignore config.yaml.dist itself.
+config/*.yaml

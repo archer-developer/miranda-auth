@@ -1,0 +1,21 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      # Closing a response body / rows / file in a defer after the resource
+      # already did its job is a standard Go idiom; the close error (if any)
+      # carries nothing actionable at that point. Same list as Miranda's.
+      exclude-functions:
+        - (io.Closer).Close
+        - (net/http.ResponseWriter).Write
+        - (*database/sql.Rows).Close
+        - (io/fs.File).Close
+        - (*os.File).Close
