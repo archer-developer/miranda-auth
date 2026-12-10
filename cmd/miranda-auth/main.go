@@ -35,6 +35,8 @@ const (
 	configDirEnv      = "MIRANDA_AUTH_CONFIG_DIR"
 	shutdownTimeout   = 10 * time.Second
 	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	idleTimeout       = 2 * time.Minute
 	ceremonyTTL       = 5 * time.Minute
 	debugLogDir       = "logs"
 	debugLogFile      = "debug.log"
@@ -185,12 +187,35 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			return fmt.Errorf("main: prepare TLS certificate: %w", err)
 		}
 	}
-	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
+	httpServer := newHTTPServer(cfg.HTTPAddr, handler)
 
 	logger.Info("miranda-auth ready",
 		"addr", cfg.HTTPAddr, "tls", cfg.TLS.Enabled, "webauthn", cfg.WebAuthn.Enabled,
 		"clients", len(clients), "users", len(cfg.Users), "session_ttl", cfg.SessionTTL)
 	return serveUntilInterrupted(ctx, httpServer, cfg.TLS, logger)
+}
+
+// newHTTPServer bounds how long a client may take to send a request and
+// how long an idle keep-alive connection stays open.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
+// shutdownServer drains in-flight requests for up to timeout, then
+// force-closes whatever is still open so the process can exit.
+func shutdownServer(httpServer *http.Server, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := httpServer.Shutdown(ctx); err != nil {
+		return errors.Join(err, httpServer.Close())
+	}
+	return nil
 }
 
 func serveUntilInterrupted(ctx context.Context, httpServer *http.Server, tlsCfg config.TLSConfig, logger *slog.Logger) error {
@@ -212,9 +237,7 @@ func serveUntilInterrupted(ctx context.Context, httpServer *http.Server, tlsCfg 
 		return nil
 	case <-ctx.Done():
 		logger.Info("shutting down")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		return httpServer.Shutdown(shutdownCtx)
+		return shutdownServer(httpServer, shutdownTimeout)
 	}
 }
 
