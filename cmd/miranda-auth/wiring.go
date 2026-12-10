@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/archer-developer/miranda-auth/internal/api"
@@ -95,6 +96,35 @@ func checkStores(ctx context.Context, registry *users.Registry, kr *keyring.Stor
 		}
 		if foreign > 0 {
 			logger.Warn("webauthn: stored passkeys belong to a different rp_id and will not work", "count", foreign, "rp_id", wcfg.RPID)
+		}
+	}
+	return nil
+}
+
+// ensureDataDir creates the directory holding dbPath and sets it to 0700,
+// also when it already existed with looser permissions: it holds the
+// wrapped master keys and passkey credentials. A bare file name (dir ".")
+// is left alone: tightening the working directory would be a surprise.
+func ensureDataDir(dbPath string) error {
+	dir := filepath.Dir(dbPath)
+	if dir == "." {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("main: create data dir %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("main: chmod data dir %s: %w", dir, err)
+	}
+	return nil
+}
+
+// restrictFiles sets each database file to 0600. SQLite creates new files
+// with 0644, and copied files may carry any mode.
+func restrictFiles(paths ...string) error {
+	for _, path := range paths {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return fmt.Errorf("main: chmod %s: %w", path, err)
 		}
 	}
 	return nil

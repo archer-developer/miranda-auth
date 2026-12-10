@@ -79,11 +79,10 @@ slot would be a password slot that nobody can open, and the key is lost.
 ### Database file permissions
 
 `data/keyring.db` holds the wrapped master keys and `data/webauthn.db` the
-passkey credentials. They must be readable by the service user only: keep the
-`data/` directory at `0700` and the files at `0600` (the cutover step below
-copies them with `600`). Files the service creates itself may be created
-`0644`, so check them after the first start (`chmod 600 data/*.db`) and
-exclude `data/` from any world-readable backup.
+passkey credentials. They must be readable by the service user only: on every
+start the service sets the directory holding them to `0700` and both files to
+`0600` (the cutover step below also copies them with `600`). Exclude `data/`
+from any world-readable backup.
 
 ## Deploy
 

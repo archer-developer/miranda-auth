@@ -152,3 +152,48 @@ func TestCheckStores_PassesForKnownUsers(t *testing.T) {
 	require.NoError(t, checkStores(ctx, reg, kr, wa,
 		config.WebAuthnConfig{Enabled: true, RPID: "example.test"}, slog.New(slog.NewTextHandler(io.Discard, nil))))
 }
+
+func TestEnsureDataDir_CreatesAndTightensExistingDir(t *testing.T) {
+	root := t.TempDir()
+
+	created := filepath.Join(root, "new", "data")
+	require.NoError(t, ensureDataDir(filepath.Join(created, "keyring.db")))
+	requireMode(t, created, 0o700)
+
+	existing := filepath.Join(root, "existing")
+	require.NoError(t, os.Mkdir(existing, 0o755))
+	require.NoError(t, os.Chmod(existing, 0o755)) // umask-proof
+	require.NoError(t, ensureDataDir(filepath.Join(existing, "keyring.db")))
+	requireMode(t, existing, 0o700)
+}
+
+func TestRestrictFiles_SetsOwnerOnly(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "keyring.db"), filepath.Join(dir, "webauthn.db")
+	for _, p := range []string{a, b} {
+		require.NoError(t, os.WriteFile(p, nil, 0o644))
+		require.NoError(t, os.Chmod(p, 0o644))
+	}
+	require.NoError(t, restrictFiles(a, b))
+	requireMode(t, a, 0o600)
+	requireMode(t, b, 0o600)
+}
+
+func TestRestrictFiles_FailsOnMissingFile(t *testing.T) {
+	require.Error(t, restrictFiles(filepath.Join(t.TempDir(), "missing.db")))
+}
+
+func requireMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, want, info.Mode().Perm(), path)
+}
+
+func TestEnsureDataDir_LeavesWorkingDirAlone(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o755))
+	t.Chdir(dir)
+	require.NoError(t, ensureDataDir("keyring.db"))
+	requireMode(t, dir, 0o755)
+}

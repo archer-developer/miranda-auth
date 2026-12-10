@@ -117,8 +117,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	for _, path := range []string{cfg.Storage.KeyringSQLitePath, cfg.Storage.WebAuthnSQLitePath} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return fmt.Errorf("main: create data dir for %s: %w", path, err)
+		if err := ensureDataDir(path); err != nil {
+			return err
 		}
 	}
 	krStore, err := keyring.Open(cfg.Storage.KeyringSQLitePath)
@@ -131,6 +131,9 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("main: open webauthn store: %w", err)
 	}
 	defer func() { _ = waStore.Close() }()
+	if err := restrictFiles(cfg.Storage.KeyringSQLitePath, cfg.Storage.WebAuthnSQLitePath); err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
