@@ -116,6 +116,11 @@ func TestWebAuthnFinish_CeremonyBoundToBeginningClient(t *testing.T) {
 	})
 	require.Equal(t, http.StatusUnauthorized, finish.Code)
 	require.Equal(t, "INVALID_CEREMONY", errorCode(t, finish))
+
+	// The wrong client's attempt didn't consume it: Miranda still finishes.
+	ownFinish := e.finishPasskeyLogin(t, mirandaToken, mirandaOrigin,
+		loginCeremony{id: begin.ChallengeID, options: options}, authenticator, credential)
+	require.Equal(t, http.StatusOK, ownFinish.Code, ownFinish.Body.String())
 }
 
 // virtualwebauthn can't produce PRF output, so the verify-only rule is
