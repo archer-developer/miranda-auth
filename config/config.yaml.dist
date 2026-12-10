@@ -1,0 +1,79 @@
+# miranda-auth configuration template.
+#
+# Documents every field with its built-in default (internal/config.Default())
+# and is checked into git; the service never loads it itself (only
+# config/*.yaml). For a real deployment copy it to config/config.yaml (every
+# config/*.yaml is gitignored) and edit what differs. The template is kept
+# loadable and valid (the clients and users below are placeholders to
+# replace). Secrets never go in a config file, only the *name* of the
+# environment variable that holds them (fields ending in _env). Use
+# placeholder hosts here; real host names belong in the gitignored file.
+
+# Address of the API. Loopback only: clients are backends on the same host.
+http_addr: "127.0.0.1:8795"
+
+# Self-signed HTTPS (generated on first start). Keep enabled: passwords,
+# PRF outputs and master keys cross this connection. Clients pin cert.pem.
+tls:
+  enabled: true
+  cert_file: "data/tls/cert.pem"
+  key_file: "data/tls/key.pem"
+  hosts: ["127.0.0.1", "localhost"]
+
+# Passkeys. rp_id MUST equal the rp_id Miranda's passkeys were registered
+# under (copy it from Miranda's config/webauthn.yaml), or every existing
+# passkey and its keyring slot is orphaned.
+webauthn:
+  enabled: false
+  rp_id: ""                # e.g. "<MIRANDA_HOST>"
+  rp_display_name: "Miranda"
+  rp_origins: []           # e.g. ["https://<MIRANDA_HOST>", "https://<BABY_TERMINAL_HOST>"]
+
+# Session lifetime, and how often expired sessions are swept (a user's key
+# is locked when their last key-bearing session ends: logout or expiry).
+session_ttl: "720h"
+session_reaper_interval: "1m"
+
+# Failed password logins, counted per (username, client) plus a per-client
+# cap across all usernames.
+login_rate_limit:
+  max_failures: 5
+  window: "15m"
+  per_client_global_max: 50
+
+# Backends allowed to call the API, each with its own token (env var name).
+# At least one is required. key_release: true lets a client unlock/read keys
+# and manage passkeys; give it to Miranda only (key_release clients are
+# mutually trusted, see README). When webauthn is enabled, every
+# allowed_origins entry must be in webauthn.rp_origins.
+clients:
+  - id: miranda
+    token_env: MIRANDA_AUTH_CLIENT_TOKEN_MIRANDA
+    allowed_origins: ["https://<MIRANDA_HOST>"]
+    key_release: true
+  - id: baby-terminal
+    token_env: MIRANDA_AUTH_CLIENT_TOKEN_BABY_TERMINAL
+    allowed_origins: ["https://<BABY_TERMINAL_HOST>"]
+    key_release: false
+
+# Who may log in (at least one). password_hash: `make hashpw && ./hashpw '<password>'`.
+# Every username already present in data/keyring.db or data/webauthn.db must
+# be listed, or startup refuses (a missing user strands their wrapped key).
+# Replace the placeholder hash below before running for real.
+users:
+  - username: alice
+    password_hash: "$2a$10$REPLACE_WITH_OUTPUT_OF_HASHPW"
+    full_name: "Alice"
+
+storage:
+  webauthn_sqlite_path: "data/webauthn.db"
+  keyring_sqlite_path: "data/keyring.db"
+  # Refuse to start when either file is missing instead of creating an empty
+  # database. An empty keyring.db means the next login mints a new master key
+  # and everything encrypted under the old one is lost. Keep true in
+  # production; the built-in default is false only for tests and local runs.
+  require_existing: true
+
+logging:
+  # debug | info | warn | error. At debug, debug lines go to logs/debug.log.
+  level: "info"
