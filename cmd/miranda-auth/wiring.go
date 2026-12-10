@@ -136,3 +136,16 @@ func restrictFiles(paths ...string) error {
 	}
 	return nil
 }
+
+// expiryLock returns the callback run when a user's last key-bearing
+// session ends by expiry: by the reaper, and by the reap a login runs
+// before it unlocks (sessions.WithLockCallback). With keys.lock_on_expiry
+// false it does nothing, so expired sessions are still removed but the key
+// stays unlocked. Logout locks through its own callback in internal/api
+// (handleLogout), which this setting never touches.
+func expiryLock(lockOnExpiry bool, lock func(username string)) func(username string) {
+	if !lockOnExpiry {
+		return func(string) {}
+	}
+	return lock
+}

@@ -2,17 +2,20 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	webauthnlib "github.com/go-webauthn/webauthn/webauthn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/archer-developer/miranda-auth/internal/config"
 	"github.com/archer-developer/miranda-auth/internal/keyring"
+	"github.com/archer-developer/miranda-auth/internal/sessions"
 	"github.com/archer-developer/miranda-auth/internal/users"
 	"github.com/archer-developer/miranda-auth/internal/webauthn"
 )
@@ -227,4 +230,70 @@ func TestEnsureDataDir_LeavesWorkingDirAlone(t *testing.T) {
 	t.Chdir(dir)
 	require.NoError(t, ensureDataDir("keyring.db"))
 	requireMode(t, dir, 0o755)
+}
+
+// expiryEnv is a session store wired the way run wires it: the same expiry
+// callback for the reaper and for the reap a login runs before it unlocks,
+// over a fake clock and a fake keyring flag.
+type expiryEnv struct {
+	store    *sessions.Store
+	onExpiry func(username string)
+	now      time.Time
+	unlocked map[string]bool
+}
+
+func newExpiryEnv(lockOnExpiry bool) *expiryEnv {
+	e := &expiryEnv{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), unlocked: make(map[string]bool)}
+	e.onExpiry = expiryLock(lockOnExpiry, func(username string) { e.unlocked[username] = false })
+	e.store = sessions.NewWithClock(time.Hour, func() time.Time { return e.now }, sessions.WithLockCallback(e.onExpiry))
+	return e
+}
+
+// login creates a key-bearing session for username (the unlock succeeds).
+func (e *expiryEnv) login(t *testing.T, username string) string {
+	t.Helper()
+	token, sess, err := e.store.CreateWithUnlock(username, "miranda", func() bool {
+		e.unlocked[username] = true
+		return true
+	})
+	require.NoError(t, err)
+	require.True(t, sess.KeyBearing)
+	return token
+}
+
+func TestExpiryLock_ReaperLocksOnlyWhenEnabled(t *testing.T) {
+	for _, lockOnExpiry := range []bool{true, false} {
+		t.Run(fmt.Sprint("lock_on_expiry=", lockOnExpiry), func(t *testing.T) {
+			e := newExpiryEnv(lockOnExpiry)
+			token := e.login(t, "alice")
+
+			e.now = e.now.Add(2 * time.Hour)
+			e.store.Reap(e.onExpiry)
+
+			_, found := e.store.Destroy(token, "miranda", func(string) {})
+			require.False(t, found, "the reaper removes the expired session in both modes")
+			require.Equal(t, !lockOnExpiry, e.unlocked["alice"])
+		})
+	}
+}
+
+func TestExpiryLock_ReapBeforeUnlockLocksOnlyWhenEnabled(t *testing.T) {
+	for _, lockOnExpiry := range []bool{true, false} {
+		t.Run(fmt.Sprint("lock_on_expiry=", lockOnExpiry), func(t *testing.T) {
+			e := newExpiryEnv(lockOnExpiry)
+			old := e.login(t, "alice")
+
+			// A login whose unlock attempt unlocks nothing (e.g. a passkey
+			// without PRF): it is key-bearing only if the key is still in
+			// the cache after the reap.
+			e.now = e.now.Add(2 * time.Hour)
+			_, sess, err := e.store.CreateWithUnlock("alice", "miranda", func() bool { return e.unlocked["alice"] })
+			require.NoError(t, err)
+
+			_, found := e.store.Destroy(old, "miranda", func(string) {})
+			require.False(t, found, "the login reaps the expired session in both modes")
+			require.Equal(t, !lockOnExpiry, e.unlocked["alice"])
+			require.Equal(t, !lockOnExpiry, sess.KeyBearing)
+		})
+	}
 }

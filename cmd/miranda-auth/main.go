@@ -166,11 +166,13 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	// lockExpired locks a user's key when their last key-bearing session
 	// expired: run by the reaper, and by a login that reaps the user's
-	// expired sessions before it tries to unlock.
-	lockExpired := func(username string) {
+	// expired sessions before it tries to unlock. A no-op when
+	// keys.lock_on_expiry is false. Logout has its own lock callback in
+	// internal/api.
+	lockExpired := expiryLock(cfg.Keys.LockOnExpiry, func(username string) {
 		kr.Lock(username)
 		logger.Info("keyring: locked after the last key-bearing session ended", "username", username, "reason", "expiry")
-	}
+	})
 	sess := sessions.New(cfg.SessionTTL, sessions.WithLockCallback(lockExpired))
 	loops.Go(func() { sess.RunReaper(loopCtx, cfg.SessionReaperInterval, lockExpired) })
 
@@ -196,7 +198,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	logger.Info("miranda-auth ready",
 		"addr", cfg.HTTPAddr, "tls", cfg.TLS.Enabled, "webauthn", cfg.WebAuthn.Enabled,
-		"clients", len(clients), "users", len(cfg.Users), "session_ttl", cfg.SessionTTL)
+		"clients", len(clients), "users", len(cfg.Users), "session_ttl", cfg.SessionTTL,
+		"keys_lock_on_expiry", cfg.Keys.LockOnExpiry)
 	return serveUntilInterrupted(ctx, httpServer, cfg.TLS, logger)
 }
 
