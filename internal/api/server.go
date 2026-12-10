@@ -71,6 +71,8 @@ func New(d Deps) http.Handler {
 	// Routes added by later tasks go here, below this line.
 	v1.HandleFunc("POST /v1/login/password", s.handlePasswordLogin)
 	v1.Handle("GET /v1/keys/{username}", s.requireKeyRelease(s.handleKey))
+	v1.HandleFunc("POST /v1/sessions/introspect", s.handleIntrospect)
+	v1.HandleFunc("POST /v1/logout", s.handleLogout)
 
 	// Unknown /v1/ routes get the JSON error shape, not ServeMux's text 404.
 	v1.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
