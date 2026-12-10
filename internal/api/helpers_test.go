@@ -188,7 +188,6 @@ func (e *testEnv) passkeyLogin(t *testing.T, token, origin string, authenticator
 	})
 }
 
-//nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
 func (e *testEnv) listCredentials(t *testing.T, session string) []webauthn.CredentialInfo {
 	t.Helper()
 	rec := e.call(t, mirandaToken, http.MethodPost, "/v1/webauthn/credentials/list",

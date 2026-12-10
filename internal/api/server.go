@@ -77,6 +77,10 @@ func New(d Deps) http.Handler {
 	v1.HandleFunc("POST /v1/webauthn/login/finish", s.handleWebAuthnLoginFinish)
 	v1.Handle("POST /v1/webauthn/register/begin", s.requireKeyRelease(s.handleRegisterBegin))
 	v1.Handle("POST /v1/webauthn/register/finish", s.requireKeyRelease(s.handleRegisterFinish))
+	v1.Handle("POST /v1/webauthn/register/probe-begin", s.requireKeyRelease(s.handleProbeBegin))
+	v1.Handle("POST /v1/webauthn/register/probe-finish", s.requireKeyRelease(s.handleProbeFinish))
+	v1.Handle("POST /v1/webauthn/credentials/list", s.requireKeyRelease(s.handleCredentialsList))
+	v1.Handle("POST /v1/webauthn/credentials/delete", s.requireKeyRelease(s.handleCredentialDelete))
 
 	// Unknown /v1/ routes get the JSON error shape, not ServeMux's text 404.
 	v1.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
