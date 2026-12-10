@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +28,48 @@ func TestClientAuth_RejectsMissingAndWrongToken(t *testing.T) {
 	rec = e.call(t, "not-a-client", http.MethodGet, "/v1/info", nil)
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 	require.Equal(t, "UNAUTHORIZED_CLIENT", errorCode(t, rec))
+}
+
+func TestClientAuth_RejectsMalformedAuthorizationHeader(t *testing.T) {
+	e := newTestEnv(t)
+	for _, header := range []string{"Basic " + mirandaToken, "Bearer ", "Bearer", mirandaToken} {
+		req := httptest.NewRequest(http.MethodGet, "/v1/info", http.NoBody)
+		req.Header.Set("Authorization", header)
+		rec := httptest.NewRecorder()
+		e.handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusUnauthorized, rec.Code, header)
+		require.Equal(t, "UNAUTHORIZED_CLIENT", errorCode(t, rec), header)
+	}
+}
+
+func TestUnknownV1Route_JSONNotFound(t *testing.T) {
+	e := newTestEnv(t)
+
+	rec := e.call(t, mirandaToken, http.MethodGet, "/v1/no-such-endpoint", nil)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	require.Equal(t, "NOT_FOUND", errorCode(t, rec))
+
+	rec = e.call(t, "", http.MethodGet, "/v1/no-such-endpoint", nil)
+	require.Equal(t, http.StatusUnauthorized, rec.Code, "the catch-all sits behind client auth")
+}
+
+func TestRequestLog_OmitsTokenAndBody(t *testing.T) {
+	var buf bytes.Buffer
+	e := newTestEnv(t, func(d *Deps) {
+		d.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	const bodySecret = "body-secret-value"
+
+	rec := e.call(t, mirandaToken, http.MethodPost, "/v1/users", map[string]string{"password": bodySecret})
+	require.NotEqual(t, http.StatusUnauthorized, rec.Code)
+	e.call(t, "wrong-token-value", http.MethodGet, "/v1/info", map[string]string{"password": bodySecret})
+
+	logged := buf.String()
+	require.Contains(t, logged, "client=miranda", "the request line was written")
+	require.NotContains(t, logged, mirandaToken)
+	require.NotContains(t, logged, "wrong-token-value")
+	require.NotContains(t, logged, bodySecret)
 }
 
 func TestInfo_ReportsWebAuthn(t *testing.T) {
@@ -59,12 +103,19 @@ func TestDecodeJSON_RejectsUnknownFieldsAndOversizedBodies(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, http.StatusOK, rec.Code, "nothing written on success")
 
-	rec, ok = decodeBody(`{"username":"alice","extra":"x"}`)
-	require.False(t, ok)
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Equal(t, "BAD_REQUEST", errorCode(t, rec))
+	rec, ok = decodeBody(`{"username":"alice"}` + "\n")
+	require.True(t, ok, "trailing whitespace is fine")
+	require.Equal(t, http.StatusOK, rec.Code)
 
-	rec, ok = decodeBody(`{"username":"` + strings.Repeat("a", maxBodyBytes) + `"}`)
-	require.False(t, ok)
-	require.Equal(t, http.StatusBadRequest, rec.Code)
+	for _, body := range []string{
+		`{"username":"alice","extra":"x"}`,
+		`{"username":"alice"} {}`,
+		`{"username":"alice"} garbage`,
+		`{"username":"` + strings.Repeat("a", maxBodyBytes) + `"}`,
+	} {
+		rec, ok = decodeBody(body)
+		require.False(t, ok, body[:min(len(body), 40)])
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Equal(t, "BAD_REQUEST", errorCode(t, rec))
+	}
 }

@@ -10,8 +10,11 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -48,17 +51,29 @@ type Deps struct {
 
 type server struct {
 	Deps
+	// tokenDigests[i] is the SHA-256 of Clients[i].Token. Comparing digests
+	// keeps the compare length-independent, so timing doesn't leak a
+	// token's length.
+	tokenDigests [][sha256.Size]byte
 }
 
 // New builds the top-level handler: unauthenticated GET /healthz and the
 // client-authenticated /v1/* API.
 func New(d Deps) http.Handler {
-	s := &server{Deps: d}
+	s := &server{Deps: d, tokenDigests: make([][sha256.Size]byte, len(d.Clients))}
+	for i, c := range d.Clients {
+		s.tokenDigests[i] = sha256.Sum256([]byte(c.Token))
+	}
 
 	v1 := http.NewServeMux()
 	v1.HandleFunc("GET /v1/info", s.handleInfo)
 	v1.HandleFunc("GET /v1/users", s.handleUsers)
 	// Routes added by later tasks go here, below this line.
+
+	// Unknown /v1/ routes get the JSON error shape, not ServeMux's text 404.
+	v1.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "no such endpoint")
+	})
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -86,11 +101,12 @@ func (s *server) authenticateClient(next http.Handler) http.Handler {
 			return
 		}
 
+		presentedDigest := sha256.Sum256([]byte(presented))
 		var matched *Client
 		for i := range s.Clients {
 			// Compare against every client without stopping early, so timing
 			// doesn't reveal which client's token was matched.
-			if subtle.ConstantTimeCompare([]byte(presented), []byte(s.Clients[i].Token)) == 1 {
+			if subtle.ConstantTimeCompare(presentedDigest[:], s.tokenDigests[i][:]) == 1 {
 				matched = &s.Clients[i]
 			}
 		}
@@ -124,16 +140,16 @@ type logFields struct {
 	username string
 }
 
-// noteUser records the username for the request log line. Call it only
-// with an identity the server has verified (a successful login, a live
-// session, a configured user), never with the raw username field of a
-// request: people type passwords into username boxes, and a failed login
-// must not write that into the log.
+// noteUser records the user's name for the request log line. It takes a
+// users.User, not a string, so only an identity the server has resolved
+// (a successful login, a live session, a configured user) can reach the
+// log, never the raw username field of a request: people type passwords
+// into username boxes, and a failed login must not write that into the log.
 //
 //nolint:unused // PENDING-T11-T14: first used by a later API task; drop this directive then.
-func noteUser(r *http.Request, username string) {
+func noteUser(r *http.Request, u users.User) {
 	if f, ok := r.Context().Value(logFieldsKey{}).(*logFields); ok {
-		f.username = username
+		f.username = u.Username
 	}
 }
 
@@ -145,6 +161,11 @@ type statusRecorder struct {
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
 }
 
 // logRequests writes one line per authenticated request: client, method,
@@ -192,6 +213,11 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
+		return false
+	}
+	// Exactly one JSON value: trailing values or garbage are rejected.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
 		return false
 	}
