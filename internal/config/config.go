@@ -34,6 +34,7 @@ type Config struct {
 	LoginRateLimit        RateLimitConfig `yaml:"login_rate_limit"`
 	Clients               []ClientConfig  `yaml:"clients"`
 	Users                 []UserConfig    `yaml:"users"`
+	Keys                  KeysConfig      `yaml:"keys"`
 	Storage               StorageConfig   `yaml:"storage"`
 	Logging               LoggingConfig   `yaml:"logging"`
 }
@@ -89,6 +90,21 @@ type UserConfig struct {
 	FullName     string `yaml:"full_name,omitempty"`
 }
 
+// KeysConfig controls how long an unlocked master key stays in memory.
+//
+// LockOnExpiry true (the default) is the strict key-lock invariant: the key
+// locks when the user's last live key-bearing session ends, by logout or by
+// expiry, and GET /v1/keys needs a live key-bearing session. False keeps
+// Miranda's pre-extraction behaviour for channels that have no browser
+// session of their own (voice, Telegram, Home Assistant, scheduled jobs):
+// expiry no longer locks the key and /v1/keys needs only the unlocked key,
+// which stays unlocked until a logout ends the user's last live
+// key-bearing session, or a restart. Production sets it to false
+// (config.yaml.dist).
+type KeysConfig struct {
+	LockOnExpiry bool `yaml:"lock_on_expiry"`
+}
+
 // StorageConfig points at the two SQLite files moved from Miranda.
 //
 // RequireExisting makes startup fail when either file is missing instead of
@@ -128,6 +144,7 @@ func Default() Config {
 			Window:             15 * time.Minute,
 			PerClientGlobalMax: 50,
 		},
+		Keys: KeysConfig{LockOnExpiry: true},
 		Storage: StorageConfig{
 			WebAuthnSQLitePath: "data/webauthn.db",
 			KeyringSQLitePath:  "data/keyring.db",

@@ -49,6 +49,13 @@ func TestDefault_EnablesTLS(t *testing.T) {
 	require.True(t, Default().TLS.Enabled, "passwords and master keys cross this connection")
 }
 
+// Default keeps today's strict rule (the key locks when the last
+// key-bearing session expires); config.yaml.dist turns it off for
+// Miranda's session-less channels.
+func TestDefault_LocksKeysOnExpiry(t *testing.T) {
+	require.True(t, Default().Keys.LockOnExpiry)
+}
+
 func TestValidate_AcceptsValidConfig(t *testing.T) {
 	require.NoError(t, validConfig().validate())
 }
@@ -146,6 +153,25 @@ users:
 	require.NoError(t, err)
 	require.True(t, cfg.Storage.RequireExisting)
 	require.Equal(t, "data/keyring.db", cfg.Storage.KeyringSQLitePath, "a partial storage block keeps the other defaults")
+}
+
+func TestLoad_ReadsKeysLockOnExpiry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.WriteFile(path, withHash(`
+keys:
+  lock_on_expiry: false
+clients:
+  - id: miranda
+    token_env: TOKEN_MIRANDA
+users:
+  - username: alice
+    password_hash: "$HASH"
+`), 0o600))
+
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.False(t, cfg.Keys.LockOnExpiry)
 }
 
 func TestLoad_FailsWithoutClients(t *testing.T) {

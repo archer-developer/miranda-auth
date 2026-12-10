@@ -31,9 +31,26 @@ webauthn:
   rp_origins: []           # e.g. ["https://<MIRANDA_HOST>", "https://<BABY_TERMINAL_HOST>"]
 
 # Session lifetime, and how often expired sessions are swept (a user's key
-# is locked when their last key-bearing session ends: logout or expiry).
+# is locked when their last key-bearing session ends by logout, and by
+# expiry only when keys.lock_on_expiry is true).
 session_ttl: "720h"
 session_reaper_interval: "1m"
+
+keys:
+  # Whether session expiry locks a user's master key. Built-in default: true
+  # (the key locks when the last key-bearing session ends, by logout or
+  # expiry, and GET /v1/keys needs a live key-bearing session).
+  #
+  # false keeps Miranda's behaviour before the extraction: voice, Telegram,
+  # Home Assistant and scheduled jobs have no browser session of their own
+  # and still need encrypted tools (the diary) after the browser session
+  # expired. With false, expiry never locks the key and /v1/keys releases
+  # it whenever it is unlocked. The key then stays unlocked until an
+  # explicit logout of the user's last live key-bearing session, or a
+  # restart: the same risk Miranda's encryption ADR already accepts. If all
+  # of a user's key-bearing sessions expired, only logging in and out again
+  # (or a restart) locks it.
+  lock_on_expiry: false
 
 # Failed password logins, counted per (username, client) plus a per-client
 # cap across all usernames.
