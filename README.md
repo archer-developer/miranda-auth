@@ -29,6 +29,14 @@ make hashpw  # ./hashpw '<password>' prints a bcrypt hash
    win over it.
 3. Give each client backend its token and `data/tls/cert.pem` (created on
    first start) to pin.
+4. Decide `keys.lock_on_expiry` (built-in default `true`; the template sets
+   `false`). `true` locks a user's master key when their last key-bearing
+   session ends by logout **or expiry**, and `GET /v1/keys` needs a live
+   key-bearing session. `false` keeps Miranda's behaviour before the
+   extraction, which its voice, Telegram, Home Assistant and scheduled
+   channels need (they have no browser session of their own): expiry never
+   locks the key, the reaper only removes expired sessions, and
+   `GET /v1/keys` releases any unlocked key. See Security notes.
 
 ## API
 
@@ -43,9 +51,9 @@ JSON. Errors have the shape `{"error":{"code","message"}}`.
 | `POST /v1/login/password` | any client | verify password → `{session_token, expires_at, key_bearing, user}` (key_release clients also unlock the key) |
 | `POST /v1/webauthn/login/begin` (no body), `/finish` | any client | passkey login; the ceremony is bound to the client that began it, and the origin must be the client's own |
 | `POST /v1/sessions/introspect` | any client | `{active, user, expires_at, key_bearing}` for its own sessions |
-| `POST /v1/logout` | any client | end a session; locks the key after the last key-bearing session |
+| `POST /v1/logout` | any client | end a session; locks the key after the last live key-bearing session (in both `keys.lock_on_expiry` modes) |
 | `POST /v1/webauthn/register/*`, `/credentials/*` | key_release | passkey management; delete is `204` |
-| `GET /v1/keys/{username}` | key_release | `{key_hex}`, or `409 KEY_LOCKED` unless a live key-bearing session exists |
+| `GET /v1/keys/{username}` | key_release | `{key_hex}`, or `409 KEY_LOCKED` when the key is locked or (with `keys.lock_on_expiry: true`) no live key-bearing session exists |
 
 Error codes: `UNAUTHORIZED_CLIENT` 401, `FORBIDDEN` 403, `BAD_REQUEST` 400,
 `NOT_FOUND` 404, `INVALID_CREDENTIALS` 401, `RATE_LIMITED` 429 (with
@@ -60,12 +68,28 @@ Error codes: `UNAUTHORIZED_CLIENT` 401, `FORBIDDEN` 403, `BAD_REQUEST` 400,
 ### key_release clients are mutually trusted
 
 `GET /v1/keys/{username}` releases a user's master key whenever that user has
-a live key-bearing session, and that check is **not scoped to the calling
+a live key-bearing session (or, with `keys.lock_on_expiry: false`, whenever
+the key is unlocked), and that check is **not scoped to the calling
 client**: any `key_release` client can read the key of a user who logged in
 through any other client. Only Miranda should have `key_release: true`. Give
 it to a second client only if you trust that backend as much as Miranda.
 Clients without `key_release` (the baby terminal) can verify identity but
 can never unlock, read or manage keys.
+
+### Key retention (`keys.lock_on_expiry: false`)
+
+With the template's `false`, a session's expiry no longer locks the user's
+master key: it stays in memory and `GET /v1/keys` releases it to any
+`key_release` client until an explicit logout ends the user's last live
+key-bearing session, or the service restarts. That is Miranda's behaviour
+before the extraction and the same risk Miranda's encryption ADR already
+accepts; it is what lets voice, Telegram, Home Assistant and scheduled jobs
+keep using encrypted tools (the diary) without a browser session.
+
+Edge case: once **all** of a user's key-bearing sessions have expired, no
+logout can lock the key any more (there is no session left to end). The key
+stays unlocked until a restart, or until the user logs in again and then logs
+out. Set `true` for the strict rule: the key locks on expiry as well.
 
 ### Changing a password in config
 

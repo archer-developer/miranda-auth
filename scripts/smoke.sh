@@ -32,6 +32,10 @@ clients:
 users:
   - username: alice
     password_hash: "$hash"
+# Production's setting (config.yaml.dist); step 6 still checks that logout
+# locks the key in this mode.
+keys:
+  lock_on_expiry: false
 storage:
   webauthn_sqlite_path: "$smoke_dir/webauthn.db"
   keyring_sqlite_path: "$smoke_dir/keyring.db"

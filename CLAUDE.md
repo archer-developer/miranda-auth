@@ -36,7 +36,12 @@ Terminal backend ─┴──────────▶ internal/api ──▶ 
 ```
 
 - **Key-lock invariant:** a user's key is unlocked iff they have ≥1 live
-  key-bearing session.
+  key-bearing session. That is the strict mode, `keys.lock_on_expiry: true`
+  (the built-in default, which the tests assume). Production's
+  `config.yaml.dist` sets `false` (key retention, for Miranda's
+  session-less channels): expiry never locks, only logout of the last live
+  key-bearing session or a restart does, so the invariant weakens to "a
+  live key-bearing session implies an unlocked key".
   - Only `key_release` clients create key-bearing sessions, and only when
     the unlock succeeds.
   - The session store runs the keyring calls itself, under a per-user lock:
@@ -45,13 +50,20 @@ Terminal backend ─┴──────────▶ internal/api ──▶ 
   - `CreateWithUnlock` first reaps the user's expired sessions (lock
     callback from `sessions.WithLockCallback`), so a login that unlocks
     nothing can't adopt a key an expired session left in the cache.
+  - Two lock callbacks, never merge them: the expiry one (reaper +
+    `WithLockCallback`, built by `expiryLock` in `cmd/miranda-auth`, a
+    no-op when `lock_on_expiry` is false) and the logout one (passed to
+    `Destroy` by `handleLogout`, always locks). `sessions` knows nothing
+    about config.
   - `WithUserLock` is not reentrant: inside its callback never call
     `CreateWithUnlock`/`Destroy`/`Reap`/`WithUserLock` for the same user.
   - `key_bearing` is "the key is in the cache after the unlock attempt",
     never "the unlock call returned nil".
   - `/v1/keys` also requires a live key-bearing session, so an expired one
-    can't release the key before the reaper runs. That check is not
-    client-scoped: `key_release` clients are mutually trusted.
+    can't release the key before the reaper runs; skipped when
+    `api.Deps.RetainKeysAfterExpiry` (= `!keys.lock_on_expiry`), where only
+    an unlocked key is needed. That check is not client-scoped:
+    `key_release` clients are mutually trusted.
 - **Never strand a master key:** passkey deletion refuses to remove a user's
   last keyring slot (`LAST_KEY_SLOT`), and `storage.require_existing`
   refuses to start on a missing database. Zero slots means the next login
