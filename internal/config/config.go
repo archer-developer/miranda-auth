@@ -11,7 +11,10 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"time"
@@ -129,7 +132,7 @@ func Default() Config {
 }
 
 // Load reads each YAML file in paths, in order, and merges it over
-// Default(). A missing file is skipped, not an error.
+// Default(). A missing file is skipped, not an error; an unknown key is.
 func Load(paths ...string) (Config, error) {
 	cfg := Default()
 
@@ -141,7 +144,7 @@ func Load(paths ...string) (Config, error) {
 			}
 			return cfg, fmt.Errorf("config: read %s: %w", path, err)
 		}
-		if err := yaml.Unmarshal(data, &cfg); err != nil {
+		if err := decodeStrict(data, &cfg); err != nil {
 			return cfg, fmt.Errorf("config: parse %s: %w", path, err)
 		}
 	}
@@ -150,6 +153,18 @@ func Load(paths ...string) (Config, error) {
 		return cfg, err
 	}
 	return cfg, nil
+}
+
+// decodeStrict unmarshals data over cfg and rejects keys Config does not
+// define, so a typo (e.g. require_exisitng) fails loudly instead of being
+// silently ignored. An empty file decodes to nothing and is not an error.
+func decodeStrict(data []byte, cfg *Config) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
 }
 
 func (c Config) validate() error {

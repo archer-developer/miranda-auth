@@ -125,3 +125,30 @@ func TestLoad_FailsWithoutClients(t *testing.T) {
 	_, err := Load()
 	require.ErrorContains(t, err, "at least one client")
 }
+
+func TestLoad_RejectsUnknownKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+storage:
+  require_exisitng: true
+clients:
+  - id: miranda
+    token_env: TOKEN_MIRANDA
+users:
+  - username: alice
+    password_hash: "$2a$10$x"
+`), 0o600))
+
+	_, err := Load(path)
+	require.ErrorContains(t, err, "require_exisitng")
+	require.ErrorContains(t, err, path)
+}
+
+func TestLoad_AcceptsEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.yaml")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	_, err := Load(empty)
+	require.ErrorContains(t, err, "at least one client", "an empty file is skipped, not a parse error")
+}
