@@ -145,9 +145,11 @@ func (s *server) requireKeyRelease(next http.HandlerFunc) http.Handler {
 type logFieldsKey struct{}
 
 // logFields lets a handler name the user a request concerns, so the one
-// request log line carries it without handlers logging bodies.
+// request log line carries it without handlers logging bodies. code is the
+// error code writeError sent, if any.
 type logFields struct {
 	username string
+	code     string
 }
 
 // noteUser records the user's name for the request log line. It takes a
@@ -164,6 +166,7 @@ func noteUser(r *http.Request, u users.User) {
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	fields *logFields
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -177,13 +180,14 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 }
 
 // logRequests writes one line per authenticated request: client, method,
-// path, username (if a handler noted one), status and duration. Never the
+// path, username (if a handler noted one), status, error code (if
+// writeError sent one) and duration. Never the
 // body, never headers.
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		fields := &logFields{}
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, fields: fields}
 		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), logFieldsKey{}, fields)))
 		s.Logger.Info("request",
 			"client", clientFrom(r).ID,
@@ -191,6 +195,7 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 			"path", r.URL.Path,
 			"username", fields.username,
 			"status", rec.status,
+			"code", fields.code,
 			"duration_ms", time.Since(start).Milliseconds())
 	})
 }
@@ -210,7 +215,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// writeError writes the JSON error shape and, inside logRequests, records
+// code for the request log line.
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	if rec, ok := w.(*statusRecorder); ok {
+		rec.fields.code = code
+	}
 	writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message}})
 }
 

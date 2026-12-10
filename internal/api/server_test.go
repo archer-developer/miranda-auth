@@ -72,6 +72,22 @@ func TestRequestLog_OmitsTokenAndBody(t *testing.T) {
 	require.NotContains(t, logged, bodySecret)
 }
 
+func TestRequestLog_CarriesErrorCode(t *testing.T) {
+	var buf bytes.Buffer
+	e := newTestEnv(t, func(d *Deps) {
+		d.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+	})
+
+	rec := e.call(t, mirandaToken, http.MethodGet, "/v1/no-such-endpoint", nil)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.Contains(t, buf.String(), "code=NOT_FOUND")
+
+	buf.Reset()
+	rec = e.call(t, mirandaToken, http.MethodGet, "/v1/info", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, buf.String(), `code=""`, "a successful request has no error code")
+}
+
 func TestInfo_ReportsWebAuthn(t *testing.T) {
 	enabled := newTestEnv(t).call(t, terminalToken, http.MethodGet, "/v1/info", nil)
 	require.Equal(t, http.StatusOK, enabled.Code)

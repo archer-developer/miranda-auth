@@ -1,5 +1,10 @@
 BINARY := miranda-auth
 CMD := ./cmd/miranda-auth
+# Lint tools: the ones `make tools` installed into $(go env GOPATH)/bin
+# when present (that directory is often not on PATH), else from PATH.
+TOOLS_BIN := $(shell go env GOPATH)/bin
+GOIMPORTS := $(or $(wildcard $(TOOLS_BIN)/goimports),goimports)
+GOLANGCI_LINT := $(or $(wildcard $(TOOLS_BIN)/golangci-lint),golangci-lint)
 
 .PHONY: build hashpw run fmt lint test check tools deploy
 
@@ -14,10 +19,10 @@ run: build
 
 fmt:
 	gofmt -w .
-	goimports -w .
+	$(GOIMPORTS) -w .
 
 lint:
-	golangci-lint run ./...
+	$(GOLANGCI_LINT) run ./...
 
 test:
 	go test ./... -race

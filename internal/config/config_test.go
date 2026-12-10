@@ -45,6 +45,10 @@ func validConfig() Config {
 	return c
 }
 
+func TestDefault_EnablesTLS(t *testing.T) {
+	require.True(t, Default().TLS.Enabled, "passwords and master keys cross this connection")
+}
+
 func TestValidate_AcceptsValidConfig(t *testing.T) {
 	require.NoError(t, validConfig().validate())
 }
