@@ -187,6 +187,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		WebAuthn: wa,
 		Limiter:  limiter,
 		Logger:   logger,
+
+		RetainKeysAfterExpiry: !cfg.Keys.LockOnExpiry,
 	})
 
 	if cfg.TLS.Enabled {

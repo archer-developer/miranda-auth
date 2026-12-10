@@ -47,6 +47,10 @@ type Deps struct {
 	WebAuthn *webauthn.Service // nil when webauthn.enabled is false
 	Limiter  *ratelimit.Limiter
 	Logger   *slog.Logger
+	// RetainKeysAfterExpiry is keys.lock_on_expiry false: GET /v1/keys
+	// releases any unlocked key without requiring a live key-bearing
+	// session. The zero value is the strict rule.
+	RetainKeysAfterExpiry bool
 }
 
 type server struct {
