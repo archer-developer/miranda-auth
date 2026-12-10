@@ -9,6 +9,9 @@
 // The store keeps the invariant atomic by running the keyring calls itself
 // (tryUnlock on create, onLastKeyBearing on destroy and reap) inside a
 // per-username critical section. Lock order: the user's mutex, then mu.
+// A login first reaps that user's expired sessions (with the callback set
+// by WithLockCallback), so it cannot adopt a key that an expired session
+// left in the cache before the reaper ran.
 //
 // Tokens are stored only as SHA-256 hashes. Nothing is persisted: a restart
 // logs everyone out, as Miranda does today (extraction plan §4.5).
@@ -43,21 +46,40 @@ type Store struct {
 	userLocks map[string]*sync.Mutex
 	ttl       time.Duration
 	now       func() time.Time
+	// onExpiredKeyBearing locks a user's key when CreateWithUnlock reaps
+	// that user's last key-bearing session. Nil disables that reap.
+	onExpiredKeyBearing func(username string)
+}
+
+// Option configures a Store.
+type Option func(*Store)
+
+// WithLockCallback sets the callback that locks a user's key when
+// CreateWithUnlock reaps their last key-bearing session (expired, reaper
+// not run yet). Production passes the same callback as to RunReaper.
+// Without it, CreateWithUnlock does not reap, and a login whose unlock
+// attempt fails can still find an expired session's key in the cache.
+func WithLockCallback(onLastKeyBearing func(username string)) Option {
+	return func(s *Store) { s.onExpiredKeyBearing = onLastKeyBearing }
 }
 
 // New creates a Store whose sessions expire ttl after creation.
-func New(ttl time.Duration) *Store {
-	return NewWithClock(ttl, time.Now)
+func New(ttl time.Duration, opts ...Option) *Store {
+	return NewWithClock(ttl, time.Now, opts...)
 }
 
 // NewWithClock is New with an injectable clock, for expiry tests.
-func NewWithClock(ttl time.Duration, now func() time.Time) *Store {
-	return &Store{
+func NewWithClock(ttl time.Duration, now func() time.Time, opts ...Option) *Store {
+	s := &Store{
 		sessions:  make(map[[sha256.Size]byte]Session),
 		userLocks: make(map[string]*sync.Mutex),
 		ttl:       ttl,
 		now:       now,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // CreateWithUnlock starts a session for an already-authenticated user and
@@ -68,6 +90,12 @@ func NewWithClock(ttl time.Duration, now func() time.Time) *Store {
 // answer becomes the session's KeyBearing flag. It runs under the user's
 // lock, so no logout or reap for the same user can interleave between the
 // unlock and the insert.
+//
+// Before tryUnlock, and under the same lock, the user's expired sessions
+// are reaped; if that ends their last key-bearing session, the
+// WithLockCallback callback locks the key first. Otherwise an unlock
+// attempt that unlocks nothing would still see the expired session's key
+// in the cache and report the new session as key-bearing.
 func (s *Store) CreateWithUnlock(username, client string, tryUnlock func() bool) (string, Session, error) {
 	buf := make([]byte, tokenBytes)
 	if _, err := rand.Read(buf); err != nil {
@@ -79,6 +107,9 @@ func (s *Store) CreateWithUnlock(username, client string, tryUnlock func() bool)
 	userLock.Lock()
 	defer userLock.Unlock()
 
+	if s.onExpiredKeyBearing != nil {
+		s.reapUserLocked(username, s.onExpiredKeyBearing)
+	}
 	keyBearing := tryUnlock != nil && tryUnlock()
 
 	s.mu.Lock()
@@ -183,7 +214,13 @@ func (s *Store) reapUser(username string, onLastKeyBearing func(username string)
 	userLock := s.userLock(username)
 	userLock.Lock()
 	defer userLock.Unlock()
+	s.reapUserLocked(username, onLastKeyBearing)
+}
 
+// reapUserLocked removes username's expired sessions and runs
+// onLastKeyBearing if that ended their last key-bearing session. The
+// caller holds username's lock.
+func (s *Store) reapUserLocked(username string, onLastKeyBearing func(username string)) {
 	s.mu.Lock()
 	now := s.now()
 	expiredKeyBearing := false

@@ -42,6 +42,9 @@ Terminal backend ─┴──────────▶ internal/api ──▶ 
   - The session store runs the keyring calls itself, under a per-user lock:
     `CreateWithUnlock` unlocks and inserts, `Destroy` (logout) and `Reap`
     (expiry, via `RunReaper`) delete and lock. Never split these again.
+  - `CreateWithUnlock` first reaps the user's expired sessions (lock
+    callback from `sessions.WithLockCallback`), so a login that unlocks
+    nothing can't adopt a key an expired session left in the cache.
   - `WithUserLock` is not reentrant: inside its callback never call
     `CreateWithUnlock`/`Destroy`/`Reap`/`WithUserLock` for the same user.
   - `key_bearing` is "the key is in the cache after the unlock attempt",

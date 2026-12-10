@@ -164,13 +164,15 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		}
 	}
 
-	sess := sessions.New(cfg.SessionTTL)
-	loops.Go(func() {
-		sess.RunReaper(loopCtx, cfg.SessionReaperInterval, func(username string) {
-			kr.Lock(username)
-			logger.Info("keyring: locked after the last key-bearing session ended", "username", username, "reason", "expiry")
-		})
-	})
+	// lockExpired locks a user's key when their last key-bearing session
+	// expired: run by the reaper, and by a login that reaps the user's
+	// expired sessions before it tries to unlock.
+	lockExpired := func(username string) {
+		kr.Lock(username)
+		logger.Info("keyring: locked after the last key-bearing session ended", "username", username, "reason", "expiry")
+	}
+	sess := sessions.New(cfg.SessionTTL, sessions.WithLockCallback(lockExpired))
+	loops.Go(func() { sess.RunReaper(loopCtx, cfg.SessionReaperInterval, lockExpired) })
 
 	limiter := ratelimit.New(cfg.LoginRateLimit.MaxFailures, cfg.LoginRateLimit.Window, cfg.LoginRateLimit.PerClientGlobalMax)
 	loops.Go(func() { limiter.RunSweeper(loopCtx, cfg.LoginRateLimit.Window) })

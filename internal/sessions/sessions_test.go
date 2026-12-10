@@ -206,6 +206,52 @@ func TestReap_KeepsKeyWhileAnotherKeyBearingSessionLives(t *testing.T) {
 	require.True(t, ok)
 }
 
+// reportOnly stands in for a tryUnlock whose unlock attempt fails (e.g. the
+// password slot no longer unwraps): it unlocks nothing and only reports
+// whether the key is in the cache, as api's unlockWithPassword does.
+func (k *fakeKeyring) reportOnly(username string) func() bool {
+	return func() bool { return k.isUnlocked(username) }
+}
+
+// TestCreateWithUnlock_DoesNotAdoptKeyOfExpiredSession: a key-bearing
+// session has expired but the reaper has not run yet, so the key is still
+// cached. A login whose unlock attempt unlocks nothing must not find that
+// stale key and come out key-bearing; the expired session is reaped and
+// the key locked first.
+func TestCreateWithUnlock_DoesNotAdoptKeyOfExpiredSession(t *testing.T) {
+	kr := newFakeKeyring()
+	clock := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	s := NewWithClock(time.Hour, clock.Now, WithLockCallback(kr.lock))
+	_, _, err := s.CreateWithUnlock("alice", "miranda", kr.unlock("alice"))
+	require.NoError(t, err)
+
+	clock.now = clock.now.Add(2 * time.Hour) // expired, reaper has not run
+	require.True(t, kr.isUnlocked("alice"), "precondition: the stale key is still cached")
+
+	_, sess, err := s.CreateWithUnlock("alice", "miranda", kr.reportOnly("alice"))
+	require.NoError(t, err)
+	require.False(t, sess.KeyBearing, "a login that unlocked nothing must not adopt the expired session's key")
+	require.False(t, kr.isUnlocked("alice"))
+	require.False(t, s.HasKeyBearing("alice"))
+}
+
+func TestCreateWithUnlock_KeepsKeyWhileAnotherKeyBearingSessionLives(t *testing.T) {
+	kr := newFakeKeyring()
+	clock := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	s := NewWithClock(time.Hour, clock.Now, WithLockCallback(kr.lock))
+	_, _, err := s.CreateWithUnlock("alice", "miranda", kr.unlock("alice"))
+	require.NoError(t, err)
+	clock.now = clock.now.Add(30 * time.Minute)
+	_, _, err = s.CreateWithUnlock("alice", "miranda", kr.unlock("alice"))
+	require.NoError(t, err)
+
+	clock.now = clock.now.Add(45 * time.Minute) // first expired, second still live
+	_, sess, err := s.CreateWithUnlock("alice", "miranda", kr.reportOnly("alice"))
+	require.NoError(t, err)
+	require.True(t, sess.KeyBearing, "the key is legitimately unlocked by the live session")
+	require.True(t, kr.isUnlocked("alice"))
+}
+
 func TestRunReaper_LocksExpiredKeyBearingUser(t *testing.T) {
 	s := New(10 * time.Millisecond)
 	kr := newFakeKeyring()
