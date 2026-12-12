@@ -12,7 +12,7 @@ linters:
     errcheck:
       # Closing a response body / rows / file in a defer after the resource
       # already did its job is a standard Go idiom; the close error (if any)
-      # carries nothing actionable at that point. Same list as Miranda's.
+      # carries nothing actionable at that point. Family-wide exclusion list.
       exclude-functions:
         - (io.Closer).Close
         - (net/http.ResponseWriter).Write
