@@ -35,7 +35,7 @@ at both config-load and startup, held on `Orchestrator` rather than
 
 ## Full design
 
-See **`docs/adr/encryption.md`** for: wrap/unwrap sequencing (including
+See **`miranda/docs/adr/002-encryption.md`** for: wrap/unwrap sequencing (including
 the per-username lock that closes a real bootstrap race between two unlock
 methods), PRF ceremony details (including a real client-side
 `ArrayBuffer`/`JSON.stringify` bug this had to fix), MCP whitelist/HTTPS

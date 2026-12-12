@@ -5,7 +5,7 @@ import "sync"
 // Cache holds each user's unwrapped master key in memory, for the current
 // process's lifetime only — never persisted, never expired on a timer.
 // Per the accepted threat model (disk access, not a live memory-dump
-// attacker — see docs/encryption.md), a key staying resident here for as
+// attacker — see miranda/docs/adr/002-encryption.md), a key staying resident here for as
 // long as a user is logged in anywhere (web UI, and therefore usable by HA
 // voice/Telegram/scheduled tasks too) is an accepted risk, not something to
 // engineer around. Only Lock (explicit logout) or a process restart ever

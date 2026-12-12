@@ -24,7 +24,7 @@ var ErrNotUnlocked = errors.New("keyring: master key not unlocked")
 // delegating the check-then-insert to Store.BootstrapSlotIfEmpty, a real
 // SQLite transaction — not an in-process lock — so the invariant holds even
 // across two Miranda processes sharing the same database file, not just
-// concurrent goroutines within one. See docs/encryption.md for the full
+// concurrent goroutines within one. See miranda/docs/adr/002-encryption.md for the full
 // design.
 type Service struct {
 	store *Store

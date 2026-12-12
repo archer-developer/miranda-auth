@@ -145,7 +145,7 @@ func TestBootstrapSlotIfEmpty_NoopWhenUserAlreadyHasASlot(t *testing.T) {
 // TestBootstrapSlotIfEmpty_AtomicAcrossSeparateStoreInstances is the
 // multi-process regression test: two independent *Store instances (each
 // with their own connection pool, exactly as two separate Miranda processes
-// sharing the same keyring_sqlite_path would have — see docs/encryption.md
+// sharing the same keyring_sqlite_path would have — see miranda/docs/adr/002-encryption.md
 // and CLAUDE.md's MIRANDA_CONFIG_DIR second-instance pattern) opened
 // against the SAME database file, racing to bootstrap the same brand-new
 // user concurrently. Only one may ever succeed — an in-process-only lock

@@ -7,7 +7,7 @@
 // KDF primitives, Cache holds each user's unwrapped K in memory only for
 // the life of the process, and Service (the only thing internal/webui and
 // internal/httpapi should call) orchestrates the mint-vs-unwrap branching
-// between them. See docs/encryption.md for the full design and threat
+// between them. See miranda/docs/adr/002-encryption.md for the full design and threat
 // model.
 package keyring
 
@@ -217,7 +217,7 @@ func (s *Store) GetSlot(ctx context.Context, username, slotType, slotRef string)
 // Service uses this to decide whether an unlock attempt should mint a fresh
 // master key (zero slots — first-ever unlock) or leave things locked
 // (nonzero slots, but none matching the method being tried) — see
-// docs/encryption.md's single-mint invariant.
+// miranda/docs/adr/002-encryption.md's single-mint invariant.
 func (s *Store) CountSlots(ctx context.Context, username string) (int, error) {
 	var n int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM keyring_slots WHERE username = ?`, username).Scan(&n); err != nil {
